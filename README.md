@@ -6,229 +6,395 @@
 
 
 
-\## Overview
+## 1. Code and data availability
+
+| Resource | Location and status |
+| --- | --- |
+| Source code | [GitHub repository](https://github.com/ZhaoZiYan1/MT2DINV) · [Version v1.0.0](https://github.com/ZhaoZiYan1/MT2DINV/tree/v1.0.0) |
+| Validation and test datasets, field MT data, and 1D forward-validation results | [GitHub Releases — Dataset](https://github.com/ZhaoZiYan1/MT2DINV/releases/tag/Dataset) |
+| Synthetic training datasets | Deposited in Science Data Bank (ScienceDB), [DOI: 10.57760/sciencedb.01g9g](https://doi.org/10.57760/sciencedb.01g9g). The DOI has not yet resolved publicly as of 23 December 2026; training-data access is pending. |
+| Pretrained model checkpoints | [GitHub Releases — Pretrained Models (v1.0.0)](https://github.com/ZhaoZiYan1/MT2DINV/releases/tag/v1.0.0). Fifteen `.pth` files covering the three networks, standard TE + TM inversion, TE-only and TM-only inversion, noise robustness, and field-data inversion. |
 
-&nbsp;    The codebase is organized into three main components:
+> **Reproducibility:** Version `v1.0.0` corresponds to commit `a3ee75f`. The released test datasets and pretrained checkpoints allow inference without retraining, subject to a compatible software environment and checkpoint/data configuration. Retraining also requires the synthetic training datasets. Section 10 documents the remaining requirements for independent end-to-end reproduction.
+
+**For reviewers:** To evaluate the trained models, follow Sections 3–5, then run the experiment commands in Section 6. No training dataset is needed for checkpoint-based inference.
+
+## 2. Repository structure
+
+```text
+MT2DINV/
+├── Train/
+│   ├── Mamba.py                          # Selective state-space blocks
+│   ├── Mamba_MT2D_Inversion.py            # MambaMT2DINV architecture
+│   ├── Trans_MT2D_Inversion.py            # Transformer comparison network
+│   ├── UNet_MT2D_Inversion.py             # U-Net comparison network
+│   ├── Utilities.py                      # MAT loading and normalization
+│   ├── Feild_TM_Data.py                   # Shared TM field-data preprocessing
+│   ├── {Mamba,Trans,UNet}_MT2D_Train.py
+│   ├── {Mamba,Trans,UNet}_MT2D_Predicted.py
+│   ├── {Mamba,Trans,UNet}_MT2D_ModeTrain.py
+│   ├── {Mamba,Trans,UNet}_MT2D_ModePredicted.py
+│   ├── {Mamba,Trans,UNet}_MT2D_NoisyTrain.py
+│   ├── {Mamba,Trans,UNet}_MT2D_NoisyPredicted.py
+│   ├── {Mamba,Trans,UNet}_MT2D_FeildTrain.py
+│   ├── {Mamba,Trans,UNet}_MT2D_FeildPredicted.py
+│   ├── SSIM_Distribution_Plot.py
+│   └── Export_SSIM_Advantage_Excel.py
+├── Training_dataset/
+│   ├── Gaussian_Random_Fields.py
+│   ├── MT2D_FDM.py
+│   ├── MT2D_Model_Feild.py
+│   ├── Generate_Noisy_Dataset.py
+│   ├── Validate_Classic_1D_Models.py
+│   ├── Model_Plot.py
+│   ├── MT_Validation_1DForward.m
+│   └── Draw_2D_ResistivityModel.m
+├── Model/                               # Downloaded/generated checkpoints
+├── Log/                                 # Generated training logs
+├── Result/                              # Generated predictions and statistics
+└── README.md
+```
+
+The brace notation represents three separate files, one for each network. `Model/`, `Log/`, and `Result/` are working directories, not bundled source folders. The spelling `Feild` is retained in filenames and output paths for compatibility.
+
+## 3. Software requirements and installation
+
+### 3.1 Requirements
+
+- Python 3.12 (the Python version stated in the original repository documentation).
+- A CUDA-enabled NVIDIA GPU, a compatible PyTorch build, and a working `mamba_ssm` installation. MambaMT2DINV requires the official CUDA `selective_scan_fn` kernel; there is no CPU-only selective-scan fallback.
+- NumPy, SciPy, Matplotlib, h5py, Ray, pandas, and openpyxl.
+- MATLAB is required only for the two supplied MATLAB visualization/validation scripts. The previous documentation lists MATLAB R2023a; Python SSIM comments refer to a comparison against R2024b.
+- Tecplot or Surfer may be used for additional visualization, but are not required for the Python inversion scripts.
 
-&nbsp;    --Data Generation: Synthetic MT data generation scripts
+The previous manuscript documentation lists Windows 11, and the original repository README reports an NVIDIA GeForce RTX 4080 SUPER GPU. The exact PyTorch, CUDA, Mamba, and other package versions must be recorded from the environment that produced the manuscript results; they are not pinned in the current repository. A version-locked environment file and the matching CUDA installation instructions should accompany the final reproducibility release.
+
+### 3.2 Clone the repository
+
+```bash
+git clone --branch v1.0.0 https://github.com/ZhaoZiYan1/MT2DINV.git
+cd MT2DINV
+```
 
-&nbsp;    --Model Training: Implementation of multiple inversion approaches
+Use a dedicated Python environment. Install the compatible CUDA-enabled PyTorch and `mamba-ssm` builds from the authors' tested configuration, then install the remaining dependencies:
 
-&nbsp;    --Model Prediction: Inference and evaluation scripts
+```bash
+python -m pip install numpy scipy matplotlib h5py ray pandas openpyxl
+```
 
+Check the Python/PyTorch environment and the required selective-scan import:
 
+```bash
+python --version
+python -c "import torch; print('PyTorch:', torch.__version__); print('CUDA build:', torch.version.cuda); print('CUDA available:', torch.cuda.is_available())"
+python -c "from mamba_ssm.ops.selective_scan_interface import selective_scan_fn; print('Selective scan import OK')"
+```
 
-\### Implemented Methods
+A successful import is a prerequisite, not a substitute for a GPU forward-pass test.
 
-&nbsp;     This includes testing of various theoretical 2D resistivity models.
+All commands below use the repository root as the working directory unless stated otherwise.
 
-      --MambaMT2DINV: Our proposed inversion method based on SSM
+## 4. Dataset preparation
 
-      --Transformer: Transformer network for 2D MT inversion
+### 4.1 Observation configurations
 
-      --U-Net: architecture for comparative analysis
+| Configuration | Frequencies | Observed stations | Network inputs | Output grid (depth × horizontal) |
+| --- | --- | --- | --- | --- |
+| Synthetic MT inversion | 31, 1000–0.01 Hz, descending | 25 | 4 channels (TE + TM), or 2 for an individual mode | 32 × 64 |
+| Field-geometry synthetic training | 21, approximately 320–0.0092 Hz, descending | 21 | 2 TM channels | 32 × 32 |
+| Field MT observations | 21 measured frequency values | 21 | 2 TM channels | 32 × 32 |
 
-&nbsp;     Extensive testing has been conducted on various theoretical resistivity models to validate all methods.
+The standard synthetic model covers 50 km horizontally and 10 km in depth. The current field-geometry synthetic generator uses a 20 km × 5 km core with 1 km station spacing. The released field file records a 19.2 km station span (960 m spacing) and the same 21 frequency values as the inspected field-geometry noisy test dataset. The station-coordinate discrepancy should be resolved or explicitly justified before using these results as an exact survey-geometry reproduction.
 
+The synthetic training/validation/test splits expected by the training scripts contain 10,000/1,000/1,000 samples, respectively.
 
+### 4.2 Required files and download locations
 
-\#### Prerequisites
+Download the required MAT files into `Training_dataset/`. Extract any training-data archives so that the MAT files themselves, not the RAR archives, reside directly in this folder.
 
-      Required Software
+The following filename patterns describe the datasets expected by the scripts. Replace `{split}` with `Train`, `Validate`, or `Test`, and `{N}` with 10000 for training or 1000 for validation/testing.
 
-&nbsp;     --Python 3.12 with the following packages:
+| Dataset | Required local filename pattern | Training source | Validation / test source |
+| --- | --- | --- | --- |
+| Standard synthetic, clean | `{split}_MT2D_64x32_Distance(50km)_Depth(10km)_Fre31_Obs25_{N}.mat` | ScienceDB | [Validation](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/Dataset/Validate_MT2D_64x32_Distance.50km._Depth.10km._Fre31_Obs25_1000.mat) / [Test](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/Dataset/Test_MT2D_64x32_Distance.50km._Depth.10km._Fre31_Obs25_1000.mat) |
+| Standard synthetic, 0–10% noise | `{split}_MT2D_64x32_Distance(50km)_Depth(10km)_Fre31_Obs25_{N}_Noise0-10%.mat` | ScienceDB | [Validation](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/Dataset/Validate_MT2D_64x32_Distance.50km._Depth.10km._Fre31_Obs25_1000_Noise0-10.mat) / [Test](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/Dataset/Test_MT2D_64x32_Distance.50km._Depth.10km._Fre31_Obs25_1000_Noise0-10.mat) |
+| Field-geometry synthetic, clean | `{split}_MT2D_32x32_Fre21_Obs21_{N}.mat` | ScienceDB | [Validation](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/Dataset/Validate_MT2D_32x32_Fre21_Obs21_1000.mat) / [Test](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/Dataset/Test_MT2D_32x32_Fre21_Obs21_1000.mat) |
+| Field-geometry synthetic, 0–5% noise | `{split}_MT2D_32x32_Fre21_Obs21_{N}_Noise0-5%.mat` | ScienceDB | [Validation](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/Dataset/Validate_MT2D_32x32_Fre21_Obs21_1000_Noise0-5.mat) / [Test](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/Dataset/Test_MT2D_32x32_Fre21_Obs21_1000_Noise0-5.mat) |
+| Measured MT observations | `MT2D_32x32_Fre21_Obs21_FieldData.mat` | — | [Field data](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/Dataset/MT2D_32x32_Fre21_Obs21_FieldData.mat) |
+| 1D forward-validation results | `MT_Validation_1DForward.mat` | — | [Validation results](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/Dataset/MT_Validation_1DForward.mat) |
 
-           --PyTorch, NumPy, SciPy, Matplotlib, h5py
+**Important:** GitHub has changed parentheses to periods and removed percentage signs from some release asset filenames. The local training scripts use the original filenames shown in the table. Rename the downloaded MAT files accordingly. For example:
 
-      --CUDA -enable GPU (This experiment tested on NVIDIA GeForce RTX 4080 SUPER GPU)
+```text
+Downloaded:
+Test_MT2D_64x32_Distance.50km._Depth.10km._Fre31_Obs25_1000_Noise0-10.mat
 
-      --MATLAB 2023a (for LSM inversion and certain plotting functions)
+Required local name:
+Test_MT2D_64x32_Distance(50km)_Depth(10km)_Fre31_Obs25_1000_Noise0-10%.mat
+```
 
-      --Tecplot (for 2D result visualization)
+Apply the same normalization to the corresponding validation file and to the field-geometry noisy files (restore the `%` before `.mat`). On Windows PowerShell, the following command renames only the affected MAT files:
 
-      --Surfer (for geophysical data visualization)
+```powershell
+Get-ChildItem .\Training_dataset -Filter *.mat | ForEach-Object {
+    $name = $_.Name.Replace('Distance.50km._Depth.10km.', 'Distance(50km)_Depth(10km)')
+    $name = $name -replace '_Noise0-(5|10)\.mat$', '_Noise0-$1%.mat'
+    if ($name -ne $_.Name) { Rename-Item -LiteralPath $_.FullName -NewName $name }
+}
+```
 
+The original names are used to avoid changing the source scripts. Do not mix clean and noisy files, or synthetic and field observation geometries.
 
+### 4.3 MAT data format and preprocessing
 
-\##### Installation
+- `Rhoxy`, `Phsxy`: TE-mode apparent resistivity (Ω·m) and phase (degrees).
+- `Rhoyx`, `Phsyx`: TM-mode apparent resistivity (Ω·m) and phase (degrees).
+- The four-channel input sequence is `[Rhoxy, Phsxy, Rhoyx, Phsyx]`; TM-only input uses `[Rhoyx, Phsyx]`.
+- Each response array has shape `(N, n_freq, n_obs)`; `sig_k` has shape `(N, nz, ny)` and stores core-region conductivity in S/m.
+- `freq` contains frequencies in Hz; `obs` contains station coordinates in metres. Clean data may also include the full conductivity model, mesh nodes, and complex impedance.
+- Apparent resistivity is transformed to log10; phase is retained in degrees. Conductivity targets are converted to log10 resistivity. Normalization statistics are fitted on training data only and stored in the checkpoint.
+- In the field workflow, the exact frequencies are used for positional encoding in Mamba and Transformer. The field MAT file's `sig_k` is a reference model, not measured ground truth: its `replacement_info` identifies a prior U-Net checkpoint. A similarity score calculated against it is not an independent field inversion accuracy metric.
 
-&nbsp;     --1. Clone the repository: 
+The MAT loader in `Train/Utilities.py` supports MATLAB v7-style and v7.3/HDF5 files. The noisy-data generator directly uses SciPy MAT loading.
 
-&nbsp;          --git clone https://github.com/ZhaoZiYan1/MT2DINV
-&nbsp;          --cd MT2DINV
+## 5. Pretrained checkpoints and quick inference
 
-&nbsp;     --2. Install Python dependencies (if using pip):
+### 5.1 Download the pretrained models
 
-&nbsp;          --pip install NumPy
+All 15 pretrained model checkpoint files are listed in [Pretrained Models (v1.0.0)](https://github.com/ZhaoZiYan1/MT2DINV/releases/tag/v1.0.0). The release also contains two automatically generated source archives, which are not model checkpoints. Download the corresponding files into `Model/` at the repository root, retaining their original names.
 
-&nbsp;          --pip install Matplotlib
+| Experiment | MambaMT2DINV | Transformer | U-Net |
+| --- | --- | --- | --- |
+| Standard synthetic (TE + TM) | [`Mamba_MT2D_Best_nz32_ny64.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/Mamba_MT2D_Best_nz32_ny64.pth) | [`Trans_MT2D_Best_nz32_ny64.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/Trans_MT2D_Best_nz32_ny64.pth) | [`UNet_MT2D_Best_nz32_ny64.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/UNet_MT2D_Best_nz32_ny64.pth) |
+| TE-only | [`Mamba_MT2D_Best_nz32_ny64_TE.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/Mamba_MT2D_Best_nz32_ny64_TE.pth) | [`Trans_MT2D_Best_nz32_ny64_TE.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/Trans_MT2D_Best_nz32_ny64_TE.pth) | [`UNet_MT2D_Best_nz32_ny64_TE.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/UNet_MT2D_Best_nz32_ny64_TE.pth) |
+| TM-only | [`Mamba_MT2D_Best_nz32_ny64_TM.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/Mamba_MT2D_Best_nz32_ny64_TM.pth) | [`Trans_MT2D_Best_nz32_ny64_TM.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/Trans_MT2D_Best_nz32_ny64_TM.pth) | [`UNet_MT2D_Best_nz32_ny64_TM.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/UNet_MT2D_Best_nz32_ny64_TM.pth) |
+| Noise-trained (0–10%) | [`Mamba_MT2D_Best_nz32_ny64_Noisy.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/Mamba_MT2D_Best_nz32_ny64_Noisy.pth) | [`Trans_MT2D_Best_nz32_ny64_Noisy.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/Trans_MT2D_Best_nz32_ny64_Noisy.pth) | [`UNet_MT2D_Best_nz32_ny64_Noisy.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/UNet_MT2D_Best_nz32_ny64_Noisy.pth) |
+| Field TM | [`MambaFeild_MT2D_Best_nz32_ny32.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/MambaFeild_MT2D_Best_nz32_ny32.pth) | [`TransFeild_MT2D_Best_nz32_ny32.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/TransFeild_MT2D_Best_nz32_ny32.pth) | [`UNetFeild_MT2D_Best_nz32_ny32.pth`](https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/UNetFeild_MT2D_Best_nz32_ny32.pth) |
 
-           --pip install Torch
+The standard synthetic checkpoints use four input channels (TE + TM, called `TEM` in the input-mode scripts). The release does not contain separately named `*_TEM.pth` checkpoints. Use the standard prediction scripts for the released combined-mode checkpoints; if a separately trained TEM checkpoint was used for a reported result, that exact checkpoint must also be supplied.
 
-           --pip install Scipy
+The model-loading scripts expect the checkpoint dictionary containing the network configuration, model state dictionary, and fitted input/output normalization statistics. Only load checkpoints obtained from a trusted source. Do not replace them with a raw state dictionary or recompute normalizers on the test data.
 
+To download all 15 checkpoints using the optional GitHub CLI (from the repository root):
 
+```bash
+gh release download v1.0.0 --repo ZhaoZiYan1/MT2DINV --pattern "*.pth" --dir Model --skip-existing
+```
 
-\###### Quick Test for Reviewers
+Alternatively, click individual filenames in the table. No GitHub account is required for downloading the public assets through the web interface. GitHub also lists SHA-256 digests for the released checkpoint files.
 
-&nbsp;     To verify installation and basic functionality, run one of the test scripts:
+### 5.2 Quick-start example: MambaMT2DINV synthetic inversion
 
-&nbsp;     --Test different inversion scenarios
+After installing the software in Section 3, the following Windows PowerShell commands download the clean synthetic test dataset and Mamba checkpoint directly into the expected folders. Run them from the repository root:
 
-&nbsp;     --1.Model Training and Prediction
+```powershell
+New-Item -ItemType Directory -Force -Path Model, Training_dataset | Out-Null
+Invoke-WebRequest -Uri "https://github.com/ZhaoZiYan1/MT2DINV/releases/download/v1.0.0/Mamba_MT2D_Best_nz32_ny64.pth" -OutFile "Model/Mamba_MT2D_Best_nz32_ny64.pth"
+Invoke-WebRequest -Uri "https://github.com/ZhaoZiYan1/MT2DINV/releases/download/Dataset/Test_MT2D_64x32_Distance.50km._Depth.10km._Fre31_Obs25_1000.mat" -OutFile "Training_dataset/Test_MT2D_64x32_Distance(50km)_Depth(10km)_Fre31_Obs25_1000.mat"
+python Train/Mamba_MT2D_Predicted.py --samples 0 1 2
+```
 
-&nbsp;         python Train/Mamba_MT2D_Train.py              # Train the proposed Mamba-based 2D MT inversion network
+The dataset is saved with the filename expected by the Python script, so no manual renaming is needed in this example. This workflow evaluates the released test data and exports the selected sample results to the Mamba result directory; it does not retrain the model. The example sample IDs are illustrative, not a claim that these correspond to the manuscript figures.
 
-&nbsp;         python Train/Mamba_MT2D_Predicted.py          # Predict 2D resistivity models using the trained Mamba network
+### 5.3 Model configuration check (no dataset required for the standard dry run)
 
-&nbsp;         python Train/Mamba_MT2D_ModeTrain.py          # Train the Mamba network using different input modes (TE, TM, and TE+TM)
+```bash
+python Train/Mamba_MT2D_Train.py --dry-run
+python Train/Trans_MT2D_Train.py --dry-run
+python Train/UNet_MT2D_Train.py --dry-run
+```
 
-&nbsp;         python Train/Mamba_MT2D_ModePredicted.py      # Evaluate inversion performance under different input modes
+These checks construct the model and print configuration/parameter counts. They do not train or prove end-to-end inference.
 
-&nbsp;         python Train/Mamba_MT2D_NoisyTrain.py         # Train the Mamba network using noisy MT data
+### 5.4 Standard test-set inference
 
-&nbsp;         python Train/Mamba_MT2D_NoisyPredicted.py     # Evaluate inversion performance under noisy conditions
+After placing the clean 64 × 32 test dataset and the standard checkpoints in the required directories, run:
 
+```bash
+python Train/Mamba_MT2D_Predicted.py --samples 0 1 2
+python Train/Trans_MT2D_Predicted.py --samples 0 1 2
+python Train/UNet_MT2D_Predicted.py --samples 0 1 2
+```
 
-&nbsp;         python Train/Trans_MT2D_Train.py              # Train the Transformer network for comparative analysis
+All test samples are evaluated in batches; `--samples` controls the zero-based indices for exported figures and per-sample MAT files. The example indices 0, 1, and 2 are a common quick-check selection, not asserted to be the manuscript's plotted samples. Use the actual manuscript sample IDs when reproducing a particular figure.
 
+Use `--data` and `--model` to select compatible files (a filename relative to `Training_dataset/` or `Model/`, respectively, or an absolute path). Use `--batch-size 1` for a single-sample batch timing experiment, or a fixed batch size across networks for throughput comparisons.
 
-&nbsp;         python Train/Trans_MT2D_Predicted.py          # Predict 2D resistivity models using the Transformer network
+## 6. Training and experiment workflows
 
-&nbsp;         python Train/UNet_MT2D_Train.py               # Train the U-Net network for comparative analysis
+### 6.1 Standard synthetic training (optional for pretrained inference)
 
-&nbsp;         python Train/UNet_MT2D_Predicted.py           # Predict 2D resistivity models using the U-Net network
+With the clean 64 × 32 training, validation, and test files installed:
 
-&nbsp;     --2. Network Architecture and Utility Modules
+```bash
+python Train/Mamba_MT2D_Train.py
+python Train/Trans_MT2D_Train.py
+python Train/UNet_MT2D_Train.py
+```
 
-&nbsp;         python Train/Mamba.py                         # Core implementation of the selective state-space model (Mamba)
+The common default training protocol uses AdamW, learning rate 1e-4, weight decay 1e-4, batch size 20, a maximum of 200 epochs, 5 warm-up epochs, cosine annealing, early-stopping patience 15 and minimum improvement 5e-4, and L1 plus a 0.2-weighted Sobel edge loss. NumPy and PyTorch seeds are set to 123. GPU kernels and benchmarking settings may prevent bitwise identical retraining.
 
-&nbsp;         python Train/Mamba_MT2D_Inversion.py          # Architecture of the proposed Mamba-based 2D MT inversion network
+The default model capacities are Mamba expansion factor 2, Transformer expansion factor 4, and U-Net base channels 32. Use the manuscript-specific configuration for each comparison.
 
-&nbsp;         python Train/Trans_MT2D_Inversion.py          # Architecture of the Transformer-based 2D MT inversion network
+Checkpoints are saved to `Model/`; loss logs and learning curves are saved to `Log/`.
 
-&nbsp;         python Train/UNet_MT2D_Inversion.py           # Architecture of the U-Net-based 2D MT inversion network
+### 6.2 Noise robustness tests
 
-&nbsp;         python Train/Utilities.py                     # Data loading, preprocessing, and normalization utilities
+**Pretrained inference:** If the noise-trained checkpoints have been downloaded from v1.0.0, skip the following training commands and proceed directly to the noise sweep. To retrain, use the corresponding 0–10% noisy four-channel synthetic datasets:
 
-&nbsp;     --3. Inversion Results and Statistical Analysis
+```bash
+python Train/Mamba_MT2D_NoisyTrain.py
+python Train/Trans_MT2D_NoisyTrain.py
+python Train/UNet_MT2D_NoisyTrain.py
+```
 
-&nbsp;         python Train/SSIM_Distribution_Plot.py        # Compare SSIM distributions of the Mamba, Transformer, and U-Net networks
+Evaluate all three noise-trained checkpoints against the **clean** synthetic test dataset, injecting noise at prediction time:
 
-&nbsp;         python Train/Export_SSIM_Advantage_Excel.py   # Export ranked SSIM advantages of Mamba over the comparison networks to Excel
+```bash
+python Train/Mamba_MT2D_NoisyPredicted.py --model Mamba_MT2D_Best_nz32_ny64_Noisy.pth --eps 0 0.01 0.03 0.05 0.10 --noise-seed 123 --samples 0 1 2
+python Train/Trans_MT2D_NoisyPredicted.py --model Trans_MT2D_Best_nz32_ny64_Noisy.pth --eps 0 0.01 0.03 0.05 0.10 --noise-seed 123 --samples 0 1 2
+python Train/UNet_MT2D_NoisyPredicted.py --model UNet_MT2D_Best_nz32_ny64_Noisy.pth --eps 0 0.01 0.03 0.05 0.10 --noise-seed 123 --samples 0 1 2
+```
 
-&nbsp;     --4. Synthetic Dataset Generation and Forward Modeling
+The noise standard deviation is relative to apparent resistivity in the linear domain; phase noise has standard deviation `eps/2` radians converted to degrees. Identical levels and seeds enable paired noise comparisons. Do not pass already noisy test data when testing online noise; doing so applies noise twice.
 
-&nbsp;         python Training_dataset/Gaussian_Random_Fields.py       # Generate Gaussian random fields for constructing 2D resistivity models
+Explicit checkpoint names are intentional: the current Transformer's noisy prediction script defaults to the clean checkpoint. Use the dedicated noisy prediction scripts, not the ordinary prediction scripts, for noise-injection experiments.
 
-&nbsp;         python Training_dataset/Validate_Classic_1D_Models.py   # Validate 2D MT forward modeling against analytical solutions for 1D layered models
+Per-noise-level PNG/MAT files and multi-level `*_NoiseSweep_S123.csv` summaries are saved under the network-specific `Result/.../Noisy/` directories. Verify that every requested noise level completes and contributes a CSV row.
 
-&nbsp;         python Training_dataset/Generate_Noisy_Dataset.py       # Generate noisy TM-mode datasets for robustness experiments
+### 6.3 Input-mode tests (TE, TM, TE + TM)
 
-&nbsp;         python Training_dataset/Model_Plot.py                   # Visualize 2D resistivity models and corresponding MT responses
+The scripts use `TE` for TE-only, `TM` for TM-only, and `TEM` for TE + TM. The published TE and TM checkpoints can be evaluated directly using the mode-specific prediction scripts. The standard released four-channel checkpoints provide the combined-mode baseline.
 
-&nbsp;     --5. Forward Modeling Modules
+Evaluate the published checkpoints on the same clean synthetic test dataset:
 
-&nbsp;         python Training_dataset/MT2D_FDM.py      # Finite-difference solver for 2D MT forward modeling in TE and TM modes
+```bash
+python Train/Mamba_MT2D_ModePredicted.py --model Mamba_MT2D_Best_nz32_ny64_TE.pth --samples 0 1 2
+python Train/Mamba_MT2D_ModePredicted.py --model Mamba_MT2D_Best_nz32_ny64_TM.pth --samples 0 1 2
+python Train/Trans_MT2D_ModePredicted.py --model Trans_MT2D_Best_nz32_ny64_TE.pth --samples 0 1 2
+python Train/Trans_MT2D_ModePredicted.py --model Trans_MT2D_Best_nz32_ny64_TM.pth --samples 0 1 2
+python Train/UNet_MT2D_ModePredicted.py --model UNet_MT2D_Best_nz32_ny64_TE.pth --samples 0 1 2
+python Train/UNet_MT2D_ModePredicted.py --model UNet_MT2D_Best_nz32_ny64_TM.pth --samples 0 1 2
+# Combined TE + TM (released standard four-channel checkpoints)
+python Train/Mamba_MT2D_Predicted.py --samples 0 1 2
+python Train/Trans_MT2D_Predicted.py --samples 0 1 2
+python Train/UNet_MT2D_Predicted.py --samples 0 1 2
+```
 
-&nbsp;         python Training_dataset/MT2D_Model.py    # 2D MT forward modeling module with parallel computation support
+Use identical sample indices and test data across networks. The mode-specific prediction scripts recover the mode and channel selection from the checkpoint. For Mamba, a standard four-channel checkpoint without a `mode` field also defaults to `TEM` in the mode prediction loader. A separate TEM training run is not required to use the released standard four-channel model.
 
-&nbsp;     --6. MATLAB Visualization
+To retrain specific input-mode models after the clean training data are available, use the `--mode` argument. For example:
 
-&nbsp;         run('Training_dataset/MT_Validation_1DForward.m')   % Compare 1D analytical and 2D FDM responses for H-type and K-type models
+```bash
+python Train/Mamba_MT2D_ModeTrain.py --mode TE
+python Train/Mamba_MT2D_ModeTrain.py --mode TM
+python Train/Mamba_MT2D_ModeTrain.py --mode TEM
+```
 
-&nbsp;         run('Training_dataset/Draw_2D_ResistivityModel.m')  % Export 2D resistivity models to Tecplot format
+Use the corresponding `Trans` or `UNet` training script for the comparison networks. A new TEM training run produces its own checkpoint; do not assume that a newly trained checkpoint and the released standard checkpoint are numerically identical.
 
+### 6.4 Field-data inversion
 
+The field geometry uses TM responses. In the current code, Mamba and Transformer field training scripts read the 0–5% noisy field-geometry synthetic datasets, whereas the U-Net field training script reads the clean field-geometry synthetic datasets. This difference must be reconciled with the experimental protocol before a controlled three-network comparison.
 
-\####### Project Structure
+For pretrained field inference, skip the training commands below and download the three field checkpoints and the field MAT file. To retrain after the training datasets become available, the entry points are:
 
-&nbsp; MT2DINV/
+```bash
+python Train/Mamba_MT2D_FeildTrain.py
+python Train/Trans_MT2D_FeildTrain.py
+python Train/UNet_MT2D_FeildTrain.py
+```
 
-│
+Before field inference, verify the station-coordinate configuration against the released field file and use the appropriate field checkpoints. To run the workflow on the measured MT responses:
 
-├── Train/                                      # Network training, prediction, and evaluation
+```bash
+python Train/Mamba_MT2D_FeildPredicted.py --samples 0
+python Train/Trans_MT2D_FeildPredicted.py --samples 0
+python Train/UNet_MT2D_FeildPredicted.py --samples 0
+```
 
-│   ├── Mamba.py                                # Core implementation of the selective state-space model
+These scripts use `MT2D_32x32_Fre21_Obs21_FieldData.mat` by default. The checkpoint restores the input normalizer, target normalizer, and model configuration. For evaluation against a known model, use a matching synthetic test dataset instead, e.g.:
 
-│   ├── Mamba_MT2D_Inversion.py                 # Mamba-based 2D MT inversion network architecture
+```bash
+python Train/Mamba_MT2D_FeildPredicted.py --data Test_MT2D_32x32_Fre21_Obs21_1000.mat --samples 0
+```
 
-│   ├── Mamba_MT2D_Train.py                     # Mamba network training script
+Field outputs are saved under `Result/.../Feild/`. Field comparison plots currently evaluate against the embedded reference conductivity model; they must not be interpreted as ground-truth SSIM. An independent comparison against the conventional inversion and geological evidence requires the corresponding reference results and plot-processing steps.
 
-│   ├── Mamba_MT2D_Predicted.py                 # Mamba network prediction and inversion visualization
+## 7. SSIM evaluation and result analysis
 
-│   ├── Mamba_MT2D_ModeTrain.py                 # Mamba training with different input modes (TE, TM, and TE+TM)
+After installing the three standard synthetic checkpoints and the clean synthetic test dataset, run:
 
-│   ├── Mamba_MT2D_ModePredicted.py             # Inversion evaluation under different input modes
+```bash
+python Train/SSIM_Distribution_Plot.py
+python Train/Export_SSIM_Advantage_Excel.py
+```
 
-│   ├── Mamba_MT2D_NoisyTrain.py                # Mamba network training with noisy MT data
+The first script evaluates per-sample SSIM and produces distribution/raincloud plots, summary statistics, and MAT/CSV files under `Result/`. The second exports `SSIM_Mamba_Advantage_Ranked_1000.xlsx`, including per-network SSIM values and the minimum Mamba advantage over the two comparison networks.
 
-│   ├── Mamba_MT2D_NoisyPredicted.py            # Inversion evaluation under noisy conditions
+SSIM is computed on log10 resistivity maps using an 11 × 11 Gaussian window (sigma = 1.5), replicate padding, dynamic range L = 1, K1 = 0.01, and K2 = 0.03. The advantage criterion uses a minimum paired SSIM margin of 0.02 over both comparison networks.
 
-│   ├── Trans_MT2D_Inversion.py                 # Transformer-based 2D MT inversion network architecture
+## 8. Forward modeling and synthetic dataset generation
 
-│   ├── Trans_MT2D_Train.py                     # Transformer network training script
+| Script | Purpose and current prerequisites |
+| --- | --- |
+| `Gaussian_Random_Fields.py` | Random-field model generation utility and visualization. |
+| `MT2D_FDM.py` | TE/TM finite-difference forward solver; Ray-based parallel computation. This is an imported solver module, not a standalone full-dataset generator. |
+| `MT2D_Model_Feild.py` | Generates synthetic data for the 21-frequency/21-station field geometry. Currently depends on a local frequency file and a hard-coded output path; these must be made portable before running. |
+| `Generate_Noisy_Dataset.py` | Generates noisy **TM-only, field-geometry** MAT datasets from matching clean data. Does not regenerate the four-channel 31-frequency/25-station synthetic datasets. |
+| `Validate_Classic_1D_Models.py` | Compares numerical responses with analytical layered-model responses. Current solver invocation requires correction to match the Ray actor interface. |
+| `Model_Plot.py` | Visualizes the standard clean synthetic test models and responses; run in `Training_dataset/`. |
+| `MT_Validation_1DForward.m` | Plots the released 1D forward-validation MAT results in MATLAB. |
+| `Draw_2D_ResistivityModel.m` | Reads clean synthetic MAT data and exports model visualization data; set its `data_file` to the local dataset path first. |
 
-│   ├── Trans_MT2D_Predicted.py                 # Transformer network prediction and inversion visualization
+The field-geometry noisy datasets can be regenerated from all three corresponding clean MAT files:
 
-│   ├── UNet_MT2D_Inversion.py                  # U-Net-based 2D MT inversion network architecture
+```bash
+python Training_dataset/Generate_Noisy_Dataset.py --eps-mode uniform --eps-min 0 --eps-max 0.05 --seed 123
+```
 
-│   ├── UNet_MT2D_Train.py                      # U-Net network training script
+To regenerate only the test split and plot a clean/noisy comparison:
 
-│   ├── UNet_MT2D_Predicted.py                  # U-Net network prediction and inversion visualization
+```bash
+python Training_dataset/Generate_Noisy_Dataset.py --splits test --plot-sample 7
+```
 
-│   ├── SSIM_Distribution_Plot.py               # SSIM distribution comparison of three networks
+For access to the supplied forward-validation output without rerunning the solver, open MATLAB in the `Training_dataset/` folder and run `MT_Validation_1DForward.m` with the downloaded MAT file in that folder.
 
-│   ├── Export_SSIM_Advantage_Excel.py          # Export ranked SSIM advantages of Mamba to Excel
+The complete generator for the original 64 × 32 synthetic training models (including any anomaly-insertion procedure) and the matching four-channel 0–10% noisy-data generator still need to be released to enable independent regeneration of the standard training datasets.
 
-│   └── Utilities.py                            # Data loading and normalization utilities
+## 9. Output files and result reproduction
 
-├── Training_dataset/                          # Synthetic dataset generation and forward modeling
+| Experiment | Main outputs |
+| --- | --- |
+| Training | `Model/*.pth`, `Log/*_Loss_log.csv`, loss-curve PNG files |
+| Standard inversion | Network-specific `Result/.../Methods/` PNG and MAT files |
+| Noise sweep | `Result/.../Noisy/` per-level outputs and noise-sweep CSV |
+| Input-mode inversion | `Result/.../Mode/{TE,TM,TEM}/` PNG and MAT files; standard combined-mode prediction uses `Result/.../Methods/` |
+| Field inversion | `Result/.../Feild/` PNG and MAT files |
+| SSIM comparison | `Result/SSIM_Comparison_3Networks.mat`, summary statistics and distribution plots |
+| Advantage ranking | `Result/SSIM_Mamba_Advantage_Ranked_1000.xlsx` |
 
-│   ├── Gaussian_Random_Fields.py               # Gaussian random field generation for 2D resistivity models
+The figure and table numbers, corresponding zero-based test sample IDs, exact checkpoints, plotting settings, and expected numerical outputs from the manuscript should be supplied in a separate reproducibility manifest. Example commands in this README do not identify those figure-specific sample IDs. Verify the generated files and their dimensions/metrics rather than relying solely on the process exit code.
 
-│   ├── MT2D_FDM.py                             # 2D MT finite-difference forward modeling
+## 10. Current limitations and reproducibility checklist
 
-│   ├── MT2D_Model.py                           # 2D MT forward modeling and parallel computation
+Before the final reproducibility release:
 
-│   ├── Generate_Noisy_Dataset.py               # Noisy dataset generation for TM-mode observations
+- [ ] Activate the ScienceDB DOI and verify anonymous download of all four training datasets.
+- [x] Publish pretrained checkpoints for all three architectures (standard, TE, TM, noise-trained, and field): 15 files in v1.0.0.
+- [ ] Confirm that the published checkpoints are the exact files used in the manuscript; if separate TEM checkpoints were used, publish them as well.
+- [ ] Publish the tested Python, PyTorch, CUDA, mamba-ssm, Ray, and other package versions, including the GPU setup.
+- [ ] Provide the original standard synthetic generator and four-channel noise generator; make the field generator's input/output paths portable and record its random seeds.
+- [ ] Correct the Ray solver invocation in `Validate_Classic_1D_Models.py`.
+- [ ] Resolve or document the field station-coordinate discrepancy and the different field training noise settings.
+- [ ] Clarify that the field reference model is not ground truth; release the independent comparison results and preprocessing/plotting scripts used in the manuscript.
+- [ ] Publish the manuscript-specific sample/figure manifest and verify at least one synthetic and field inference on an independent environment.
 
-│   ├── Validate_Classic_1D_Models.py           # Validation of 2D FDM against 1D analytical solutions
+The source-code snapshot has been statically inspected and the 15 checkpoint assets are publicly listed. Their internal checkpoint contents and end-to-end GPU execution have not been independently verified.
 
-│   ├── MT_Validation_1DForward.m               # Visualization of H-type and K-type model validation
+## Contact and citation
 
-│   ├── Model_Plot.py                           # Visualization of resistivity models and MT responses
+For questions about the source code or datasets, contact 18403309506@163.com or huich@ecut.edu.cn.
 
-│   └── Draw_2D_ResistivityModel.m              # Export resistivity models to Tecplot format
-
-└── README.md                                    # Project description and user guide
-
-
-
-\######## Notes
-
-&nbsp;     --The Mamba-based 2D MT inversion method is the primary focus of this repository.
-
-&nbsp;     --Transformer and U-Net networks are provided for comparative analysis.
-
-&nbsp;     --The code includes inversion experiments on various theoretical 2D resistivity models, noise robustness tests, and comparisons of different input modes (TE, TM, and TE+TM).
-
-&nbsp;     --The synthetic datasets are generated using Gaussian random fields and 2D MT finite-difference forward modeling.
-
-&nbsp;     --MATLAB is required for forward modeling validation and certain visualization tasks.
-
-&nbsp;     --CUDA-enabled GPUs are recommended for efficient network training and prediction.
-
-&nbsp;     --Training datasets and pre-trained model parameters are required to reproduce the inversion experiments.
-
-
-
-\######### Contact
-
-&nbsp;     --For questions or support, please contact: E-mail：18403309506@163.com
-
-
-
-\########## License
-
-&nbsp;     --This project is for research purposes. Please cite our work if you use this code in your research.
+If you use this work, please cite the associated manuscript and the ScienceDB dataset once its final citation metadata are available. The repository is publicly accessible; a formal source-code license has not yet been included in the current snapshot.
