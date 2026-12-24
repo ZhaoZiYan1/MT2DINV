@@ -15,7 +15,7 @@
 | Synthetic training datasets | Deposited in Science Data Bank (ScienceDB), [DOI: 10.57760/sciencedb.01g9g](https://doi.org/10.57760/sciencedb.01g9g). The DOI has not yet resolved publicly as of 23 December 2026; training-data access is pending. |
 | Pretrained model checkpoints | [GitHub Releases — Pretrained Models (v1.0.0)](https://github.com/ZhaoZiYan1/MT2DINV/releases/tag/v1.0.0). Fifteen `.pth` files covering the three networks, standard TE + TM inversion, TE-only and TM-only inversion, noise robustness, and field-data inversion. |
 
-> **Reproducibility:** Version `v1.0.0` corresponds to commit `a3ee75f`. The released test datasets and pretrained checkpoints allow inference without retraining, subject to a compatible software environment and checkpoint/data configuration. Retraining also requires the synthetic training datasets. Section 10 documents the remaining requirements for independent end-to-end reproduction.
+> **Reproducibility:** Version `v1.0.0` corresponds to commit `a3ee75f`. The released test datasets and pretrained checkpoints allow inference without retraining, subject to a compatible software environment and checkpoint/data configuration. Retraining also requires the synthetic training datasets. 
 
 **For reviewers:** To evaluate the trained models, follow Sections 3–5, then run the experiment commands in Section 6. No training dataset is needed for checkpoint-based inference.
 
