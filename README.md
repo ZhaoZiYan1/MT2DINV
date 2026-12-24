@@ -377,22 +377,6 @@ The complete generator for the original 64 × 32 synthetic training models (incl
 
 The figure and table numbers, corresponding zero-based test sample IDs, exact checkpoints, plotting settings, and expected numerical outputs from the manuscript should be supplied in a separate reproducibility manifest. Example commands in this README do not identify those figure-specific sample IDs. Verify the generated files and their dimensions/metrics rather than relying solely on the process exit code.
 
-## 10. Current limitations and reproducibility checklist
-
-Before the final reproducibility release:
-
-- [ ] Activate the ScienceDB DOI and verify anonymous download of all four training datasets.
-- [x] Publish pretrained checkpoints for all three architectures (standard, TE, TM, noise-trained, and field): 15 files in v1.0.0.
-- [ ] Confirm that the published checkpoints are the exact files used in the manuscript; if separate TEM checkpoints were used, publish them as well.
-- [ ] Publish the tested Python, PyTorch, CUDA, mamba-ssm, Ray, and other package versions, including the GPU setup.
-- [ ] Provide the original standard synthetic generator and four-channel noise generator; make the field generator's input/output paths portable and record its random seeds.
-- [ ] Correct the Ray solver invocation in `Validate_Classic_1D_Models.py`.
-- [ ] Resolve or document the field station-coordinate discrepancy and the different field training noise settings.
-- [ ] Clarify that the field reference model is not ground truth; release the independent comparison results and preprocessing/plotting scripts used in the manuscript.
-- [ ] Publish the manuscript-specific sample/figure manifest and verify at least one synthetic and field inference on an independent environment.
-
-The source-code snapshot has been statically inspected and the 15 checkpoint assets are publicly listed. Their internal checkpoint contents and end-to-end GPU execution have not been independently verified.
-
 ## Contact and citation
 
 For questions about the source code or datasets, contact 18403309506@163.com or huich@ecut.edu.cn.
