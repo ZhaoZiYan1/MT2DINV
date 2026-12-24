@@ -55,7 +55,7 @@ MT2DINV/
 └── README.md
 ```
 
-The brace notation represents three separate files, one for each network. `Model/`, `Log/`, and `Result/` are working directories, not bundled source folders. The spelling `Feild` is retained in filenames and output paths for compatibility.
+The brace notation represents three separate files, one for each network. `Model/`, `Log/`, and `Result/` are working directories, not bundled source folders. 
 
 ## 3. Software requirements and installation
 
