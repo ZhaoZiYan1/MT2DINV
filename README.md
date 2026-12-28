@@ -1,10 +1,8 @@
+# User Guide for a New 2D Magnetotelluric Inversion Code
+
 ## Introduction
 
-\# User Guide for a New 2D Magnetotelluric Inversion Code
-
-&nbsp;   This project implements a 2D magnetotelluric (MT) resistivity inversion network based on a selective state-space model (SSM) and provides Transformer and U-Net networks for comparison.
-
-
+This project implements a 2D magnetotelluric (MT) resistivity inversion network based on a selective state-space model (SSM) and provides Transformer and U-Net networks for comparison. The repository also provides 2D MT forward modeling and synthetic dataset generation scripts to facilitate model training and experimental reproducibility.
 
 ## 1. Code and data availability
 
@@ -14,9 +12,8 @@
 | Validation and test datasets, field MT data, and 1D forward-validation results | [GitHub Releases — Dataset](https://github.com/ZhaoZiYan1/MT2DINV/releases/tag/Dataset) |
 | Synthetic training datasets | Deposited in Science Data Bank (ScienceDB), [DOI: 10.57760/sciencedb.01g9g](https://doi.org/10.57760/sciencedb.01g9g). The DOI has not yet resolved publicly as of 23 December 2026; training-data access is pending. |
 | Pretrained model checkpoints | [GitHub Releases — Pretrained Models (v1.0.0)](https://github.com/ZhaoZiYan1/MT2DINV/releases/tag/v1.0.0). Fifteen `.pth` files covering the three networks, standard TE + TM inversion, TE-only and TM-only inversion, noise robustness, and field-data inversion. |
-The repository also provides 2D MT forward modeling and synthetic dataset generation scripts to facilitate model training and experimental reproducibility.
 
-> **Reproducibility:** Version `v1.0.0` corresponds to commit `a3ee75f`. The released test datasets and pretrained checkpoints allow inference without retraining, subject to a compatible software environment and checkpoint/data configuration. Retraining also requires the synthetic training datasets. 
+> **Reproducibility:** Version `v1.0.0` corresponds to commit `a3ee75f`. The released test datasets and pretrained checkpoints allow inference without retraining, subject to a compatible software environment and checkpoint/data configuration. Retraining also requires the synthetic training datasets. The standard clean synthetic dataset generator, `Training_dataset/MT2D_Model.py`, was added to the `main` branch after the v1.0.0 release. See Section 8.1 for dataset generation instructions. 
 
 **For reviewers:** To evaluate the trained models, follow Sections 3–5, then run the experiment commands in Section 6. No training dataset is needed for checkpoint-based inference.
 
@@ -73,10 +70,23 @@ The previous manuscript documentation lists Windows 11, and the original reposit
 
 ### 3.2 Clone the repository
 
+Choose one of the following options according to your workflow.
+
+To reproduce the experiments using the version associated with the released pretrained checkpoints:
+
 ```bash
 git clone --branch v1.0.0 https://github.com/ZhaoZiYan1/MT2DINV.git
 cd MT2DINV
 ```
+
+Alternatively, to access the latest source code, including the standard synthetic dataset generator `MT2D_Model.py`, clone the main branch:
+
+```bash
+git clone --branch main https://github.com/ZhaoZiYan1/MT2DINV.git
+cd MT2DINV
+```
+
+The newly added standard synthetic dataset generator is not included in the v1.0.0 source snapshot.
 
 Use a dedicated Python environment. Install the compatible CUDA-enabled PyTorch and `mamba-ssm` builds from the authors' tested configuration, then install the remaining dependencies:
 
@@ -110,7 +120,7 @@ The standard synthetic model covers 50 km horizontally and 10 km in depth. The c
 
 The synthetic training/validation/test splits expected by the training scripts contain 10,000/1,000/1,000 samples, respectively.
 
-The standard synthetic datasets can be generated using `Training_dataset/MT2D_Model.py`, which constructs multi-scale Gaussian random conductivity models, embeds rectangular and elliptical anomalies with a configurable probability, and calculates TE- and TM-mode MT responses.
+The standard clean synthetic datasets can be generated using `Training_dataset/MT2D_Model.py`, available on the `main` branch. This script constructs multi-scale Gaussian random conductivity models, embeds rectangular and elliptical anomalies with a configurable probability, and calculates TE- and TM-mode MT responses.
 
 ### 4.2 Required files and download locations
 
@@ -352,19 +362,33 @@ SSIM is computed on log10 resistivity maps using an 11 × 11 Gaussian window (si
 | `MT_Validation_1DForward.m` | Plots the released 1D forward-validation MAT results in MATLAB. |
 | `Draw_2D_ResistivityModel.m` | Reads clean synthetic MAT data and exports model visualization data; set its `data_file` to the local dataset path first. |
 
-### Standard synthetic dataset generation
+### 8.1 Standard synthetic dataset generation
 
-The `MT2D_Model.py` script generates synthetic MT datasets for the standard observation configuration:
+The `MT2D_Model.py` script, available on the `main` branch, generates clean synthetic MT datasets for the standard observation configuration:
 
 - Core model domain: 50 km × 10 km.
 - Core model grid: 32 × 64 (depth × horizontal).
 - Observed stations: 25.
 - Frequencies: 31 logarithmically spaced frequencies from 1000 to 0.01 Hz.
 - Gaussian random field spectral exponents: 3, 4, 5, 6, and 7.
-- Default anomaly probability: 30%.
+- Default anomaly probability: 30% per sample.
 - MT responses: TE- and TM-mode apparent resistivity and phase.
 
 Before running the script, configure `n_sample`, `num_cpus`, `anomaly_prob`, and `model_name` in the program entry point. Set the output path to a valid local directory and ensure that the sample count is divisible by the number of CPU workers.
+
+Run the generator from the repository root:
+
+```bash
+python Training_dataset/MT2D_Model.py
+```
+
+Set the sample count to 10,000, 1,000, and 1,000 for the training, validation, and test datasets, respectively, and use the corresponding output filenames listed in Section 4.2. The generated MAT files contain conductivity models, mesh coordinates, observation configurations, complex impedances, apparent resistivities, and phases.
+
+The default anomaly probability is applied independently to each sample; the actual proportion of anomaly-containing models may therefore vary. The NumPy random seed is commented out in the current script, so newly generated data are not guaranteed to reproduce the released datasets sample by sample.
+
+The matching four-channel 0–10% noisy-data generator has not yet been released.
+
+### 8.2 Field-geometry noisy dataset generation
 
 The field-geometry noisy datasets can be regenerated from all three corresponding clean MAT files:
 
@@ -378,10 +402,9 @@ To regenerate only the test split and plot a clean/noisy comparison:
 python Training_dataset/Generate_Noisy_Dataset.py --splits test --plot-sample 7
 ```
 
+### 8.3 Forward modeling validation
+
 For access to the supplied forward-validation output without rerunning the solver, open MATLAB in the `Training_dataset/` folder and run `MT_Validation_1DForward.m` with the downloaded MAT file in that folder.
-
-The standard clean synthetic datasets can now be generated using `MT2D_Model.py`, including the anomaly-insertion procedure. The matching four-channel 0–10% noisy-data generator has not yet been released.
-
 
 ## 9. Output files and result reproduction
 
