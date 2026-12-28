@@ -14,6 +14,7 @@
 | Validation and test datasets, field MT data, and 1D forward-validation results | [GitHub Releases — Dataset](https://github.com/ZhaoZiYan1/MT2DINV/releases/tag/Dataset) |
 | Synthetic training datasets | Deposited in Science Data Bank (ScienceDB), [DOI: 10.57760/sciencedb.01g9g](https://doi.org/10.57760/sciencedb.01g9g). The DOI has not yet resolved publicly as of 23 December 2026; training-data access is pending. |
 | Pretrained model checkpoints | [GitHub Releases — Pretrained Models (v1.0.0)](https://github.com/ZhaoZiYan1/MT2DINV/releases/tag/v1.0.0). Fifteen `.pth` files covering the three networks, standard TE + TM inversion, TE-only and TM-only inversion, noise robustness, and field-data inversion. |
+The repository also provides 2D MT forward modeling and synthetic dataset generation scripts to facilitate model training and experimental reproducibility.
 
 > **Reproducibility:** Version `v1.0.0` corresponds to commit `a3ee75f`. The released test datasets and pretrained checkpoints allow inference without retraining, subject to a compatible software environment and checkpoint/data configuration. Retraining also requires the synthetic training datasets. 
 
@@ -43,6 +44,7 @@ MT2DINV/
 ├── Training_dataset/
 │   ├── Gaussian_Random_Fields.py
 │   ├── MT2D_FDM.py
+│   ├── MT2D_Model.py
 │   ├── MT2D_Model_Feild.py
 │   ├── Generate_Noisy_Dataset.py
 │   ├── Validate_Classic_1D_Models.py
@@ -107,6 +109,8 @@ All commands below use the repository root as the working directory unless state
 The standard synthetic model covers 50 km horizontally and 10 km in depth. The current field-geometry synthetic generator uses a 20 km × 5 km core with 1 km station spacing. The released field file records a 19.2 km station span (960 m spacing) and the same 21 frequency values as the inspected field-geometry noisy test dataset. The station-coordinate discrepancy should be resolved or explicitly justified before using these results as an exact survey-geometry reproduction.
 
 The synthetic training/validation/test splits expected by the training scripts contain 10,000/1,000/1,000 samples, respectively.
+
+The standard synthetic datasets can be generated using `Training_dataset/MT2D_Model.py`, which constructs multi-scale Gaussian random conductivity models, embeds rectangular and elliptical anomalies with a configurable probability, and calculates TE- and TM-mode MT responses.
 
 ### 4.2 Required files and download locations
 
@@ -340,12 +344,27 @@ SSIM is computed on log10 resistivity maps using an 11 × 11 Gaussian window (si
 | --- | --- |
 | `Gaussian_Random_Fields.py` | Random-field model generation utility and visualization. |
 | `MT2D_FDM.py` | TE/TM finite-difference forward solver; Ray-based parallel computation. This is an imported solver module, not a standalone full-dataset generator. |
+| `MT2D_Model.py` | Generates standard synthetic datasets using multi-scale Gaussian random fields, rectangular and elliptical anomalies, and parallel TE/TM finite-difference forward modeling. Set the sample count, CPU count, and output path before running. |
 | `MT2D_Model_Feild.py` | Generates synthetic data for the 21-frequency/21-station field geometry. Currently depends on a local frequency file and a hard-coded output path; these must be made portable before running. |
 | `Generate_Noisy_Dataset.py` | Generates noisy **TM-only, field-geometry** MAT datasets from matching clean data. Does not regenerate the four-channel 31-frequency/25-station synthetic datasets. |
 | `Validate_Classic_1D_Models.py` | Compares numerical responses with analytical layered-model responses. Current solver invocation requires correction to match the Ray actor interface. |
 | `Model_Plot.py` | Visualizes the standard clean synthetic test models and responses; run in `Training_dataset/`. |
 | `MT_Validation_1DForward.m` | Plots the released 1D forward-validation MAT results in MATLAB. |
 | `Draw_2D_ResistivityModel.m` | Reads clean synthetic MAT data and exports model visualization data; set its `data_file` to the local dataset path first. |
+
+### Standard synthetic dataset generation
+
+The `MT2D_Model.py` script generates synthetic MT datasets for the standard observation configuration:
+
+- Core model domain: 50 km × 10 km.
+- Core model grid: 32 × 64 (depth × horizontal).
+- Observed stations: 25.
+- Frequencies: 31 logarithmically spaced frequencies from 1000 to 0.01 Hz.
+- Gaussian random field spectral exponents: 3, 4, 5, 6, and 7.
+- Default anomaly probability: 30%.
+- MT responses: TE- and TM-mode apparent resistivity and phase.
+
+Before running the script, configure `n_sample`, `num_cpus`, `anomaly_prob`, and `model_name` in the program entry point. Set the output path to a valid local directory and ensure that the sample count is divisible by the number of CPU workers.
 
 The field-geometry noisy datasets can be regenerated from all three corresponding clean MAT files:
 
@@ -361,7 +380,8 @@ python Training_dataset/Generate_Noisy_Dataset.py --splits test --plot-sample 7
 
 For access to the supplied forward-validation output without rerunning the solver, open MATLAB in the `Training_dataset/` folder and run `MT_Validation_1DForward.m` with the downloaded MAT file in that folder.
 
-The complete generator for the original 64 × 32 synthetic training models (including any anomaly-insertion procedure) and the matching four-channel 0–10% noisy-data generator still need to be released to enable independent regeneration of the standard training datasets.
+The standard clean synthetic datasets can now be generated using `MT2D_Model.py`, including the anomaly-insertion procedure. The matching four-channel 0–10% noisy-data generator has not yet been released.
+
 
 ## 9. Output files and result reproduction
 
